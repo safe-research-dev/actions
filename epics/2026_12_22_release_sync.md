@@ -14,8 +14,8 @@ Development happens in `safe-research-dev/<repo>`, releases live in `safe-resear
 
 Steps (one PR each, stacked):
 
-1. **CI:** run this repo's existing tests on PRs.
-2. **Release requirements:** the decision logic as pure, tested functions.
+1. **CI:** run this repo's existing tests and a TypeScript type check on PRs.
+2. **Release requirements:** the decision logic as pure, tested functions, not yet an action.
 3. **`check-release-pr` action:** fetch the PR's state and apply the decision logic.
 4. **`fast-forward-branch` action:** push the approved commit with a deploy key.
 5. **Reusable workflow:** combine 3 and 4, with setup docs.
@@ -49,7 +49,14 @@ PR from safe-research-dev:main ──► ci (pull_request) ───────
 
 ### Logic in composite actions, loaded at the pinned commit
 
-The current check is about 200 lines of bash inside YAML, without tests, and it guards writes to production `main`. It becomes JavaScript run by `actions/github-script`, tested with `node --test`, like `ai-review`.
+The current check is about 200 lines of bash inside YAML, without tests, and it guards writes to production `main`. It moves into script files so that it can be tested outside of a workflow run.
+
+The scripts are written in **TypeScript, without a build step**. `actions/github-script` runs on Node.js 24, which loads `.ts` files directly by ignoring the types, and `node --test` runs `.ts` tests the same way. Node.js doesn't check the types, so CI runs `tsc --noEmit`. This has two consequences:
+
+- Only TypeScript syntax that can be erased is allowed (no `enum`, for example). `erasableSyntaxOnly` in `tsconfig.json` enforces it.
+- The repo gets a `package.json` with development dependencies only (`typescript` and type packages). The actions themselves still run without installing anything.
+
+`ai-review` stays JavaScript. Converting it would be a separate change.
 
 The reusable workflow checks out `${{ job.workflow_repository }}` at `${{ job.workflow_sha }}` and runs the actions from there. The SHA the caller pins therefore covers the workflow and its actions, and the workflow never has to reference its own repo by a second SHA. This checkout only contains this repo's code. The release PR's code is never checked out or run.
 
@@ -65,6 +72,8 @@ The reusable workflow checks out `${{ job.workflow_repository }}` at `${{ job.wo
 ### Alternatives Considered
 
 - **Composite actions only, jobs in each repo:** the job split, environment, concurrency and recheck are security relevant and would be copied into every repo, where they can drift.
+- **TypeScript compiled to a committed `dist/`:** the usual setup for TypeScript actions, but reviewers would have to trust generated code, and CI would have to check that it matches the source.
+- **JavaScript with JSDoc types:** needs no Node.js support for TypeScript, but the types are harder to read and easier to leave out.
 - **Keep the bash script inline in the reusable workflow:** the smallest change, but it stays untested, and the script is needed twice (check and recheck).
 - **GitHub App instead of a deploy key:** already replaced in `safenet-arbitration-bot` (#4). A fast-forward creates no commit, so nothing needs signing, and a deploy key only reaches one repo.
 - **A central job that syncs all repos:** one place to configure, but it needs one credential with write access to every prod repo.
@@ -77,19 +86,20 @@ The reusable workflow checks out `${{ job.workflow_repository }}` at `${{ job.wo
 
 ```
 .github/workflows/
-  ci.yml                     # Phase 1
+  ci.yml                     # Phase 1, tests and type check
   fast-forward-release.yml   # Phase 5, reusable (workflow_call)
   release.yml                # Phase 6, this repo's caller
   release-review.yml         # Phase 6, this repo's review signal
+package.json, package-lock.json, tsconfig.json   # Phase 1, development only
 check-release-pr/
   action.yaml                # Phase 3
-  requirements.js            # Phase 2, pure decision logic
-  check.js                   # Phase 3, API access
-  test/*.test.js
+  requirements.ts            # Phase 2, pure decision logic
+  check.ts                   # Phase 3, API access
+  test/*.test.ts
 fast-forward-branch/
   action.yaml                # Phase 4
-  fast-forward.sh
-  test/*.test.js
+  fast-forward.ts            # runs git
+  test/*.test.ts
 docs/release-sync.md         # Phase 5, setup and caller templates
 ```
 
@@ -180,9 +190,9 @@ Inputs: `deploy-key`, `github-token`, `branch`, `pr-number`, `head-sha`. It fetc
 
 ### Tests
 
-- `requirements.js`: one ready case, and one case per row of the table above that makes it not ready. Also stale approvals, approvals without write access, a dismissed approval, a required check from the wrong app, and an unknown rule type.
-- `check.js`, with a fake API client: PR lookup by number, by SHA and by branch; no match; `mergeable` null and then true; more than one page of results.
-- `fast-forward.sh`, against local bare repos: fast-forward, already up to date, diverged, and a PR that has moved on.
+- `requirements.ts`: one ready case, and one case per row of the table above that makes it not ready. Also stale approvals, approvals without write access, a dismissed approval, a required check from the wrong app, and an unknown rule type.
+- `check.ts`, with a fake API client: PR lookup by number, by SHA and by branch; no match; `mergeable` null and then true; more than one page of results.
+- `fast-forward.ts`, against local bare repos: fast-forward, already up to date, diverged, and a PR that has moved on.
 
 ---
 
@@ -193,26 +203,27 @@ Each phase depends on the one before it in the stack. By content, Phase 4 is ind
 ### Phase 1: CI workflow
 
 - **Depends on:** nothing. **Parallel:** no (stacked).
-- `ci.yml`, on `pull_request` and on `push` to `main`, runs the Node.js tests. Later phases add their test directories.
-- Files: `.github/workflows/ci.yml`.
+- `ci.yml`, on `pull_request` and on `push` to `main`, runs the Node.js tests and `tsc --noEmit`. The test command also covers the `.ts` tests that later phases add.
+- Files: `.github/workflows/ci.yml`, `package.json`, `package-lock.json`, `tsconfig.json`, `.gitignore`.
 
 ### Phase 2: Release requirements
 
 - **Depends on:** Phase 1. **Parallel:** no (stacked).
-- `requirements.js`: takes the fetched data, returns ready or the reason why not. No API access. With tests.
-- Files: `check-release-pr/requirements.js`, its test, `ci.yml`.
+- Only the decision logic and its tests. There is no `action.yaml` yet, so nothing can use it until Phase 3. It is a separate PR because it is the security-critical part and can be reviewed on its own.
+- `requirements.ts`: takes the fetched data, returns ready or the reason why not. No API access.
+- Files: `check-release-pr/requirements.ts`, its test.
 
 ### Phase 3: `check-release-pr` action
 
 - **Depends on:** Phase 2. **Parallel:** no (stacked).
-- `check.js` finds the PR, fetches the data and sets the outputs. `action.yaml` runs it with `actions/github-script`. With tests and a README section.
-- Files: `check-release-pr/{action.yaml,check.js}`, its test, `README.md`.
+- Turns the logic of Phase 2 into a usable action: `check.ts` finds the PR, fetches the data and sets the outputs. `action.yaml` runs it with `actions/github-script`. With tests and a README section.
+- Files: `check-release-pr/{action.yaml,check.ts}`, its test, `README.md`.
 
 ### Phase 4: `fast-forward-branch` action
 
 - **Depends on:** Phase 1. **Parallel:** possible with 2 and 3 by content; in order because of stacking.
-- `fast-forward.sh` and `action.yaml`, with tests and a README section.
-- Files: `fast-forward-branch/*`, `README.md`, `ci.yml`.
+- `fast-forward.ts` and `action.yaml`, with tests and a README section.
+- Files: `fast-forward-branch/*`, `README.md`.
 
 ### Phase 5: Reusable workflow and docs
 
