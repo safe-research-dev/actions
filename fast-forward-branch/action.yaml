@@ -1,0 +1,38 @@
+name: "Fast-Forward Branch"
+description: "Fast-forwards a branch to the head commit of a pull request, pushing with a deploy key"
+inputs:
+  deploy-key:
+    description: "Private SSH deploy key of the repository, with write access"
+    required: true
+  github-token:
+    description: "Token used to read GitHub's SSH host keys from the API"
+    required: false
+    default: ${{ github.token }}
+  branch:
+    description: "Branch to fast-forward"
+    required: false
+    default: "main"
+  pr-number:
+    description: "Pull request whose head the branch is fast-forwarded to"
+    required: true
+  head-sha:
+    description: "Head commit of the pull request that was checked"
+    required: true
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up Node.js
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: 26
+        package-manager-cache: false
+    - name: Fast-Forward Branch
+      shell: bash
+      env:
+        DEPLOY_KEY: ${{ inputs.deploy-key }}
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        BRANCH: ${{ inputs.branch }}
+        PR_NUMBER: ${{ inputs.pr-number }}
+        HEAD_SHA: ${{ inputs.head-sha }}
+      run: node "$GITHUB_ACTION_PATH/fast-forward.ts"

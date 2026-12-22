@@ -2,7 +2,7 @@
 
 Reusable [composite GitHub Actions](https://docs.github.com/en/actions/sharing-automations/creating-actions/creating-a-composite-action) shared across Safe Research repositories.
 
-Each action lives in its own top-level directory and is self-contained, so it can be referenced remotely or copied 1:1 into another repository (e.g. under `.github/actions/<name>`).
+Each action lives in its own top-level directory and is self-contained, so it can be referenced remotely or copied 1:1 into another repository (e.g. under `.github/actions/<name>`). The exceptions are `check-release-pr` and `fast-forward-branch`, which share code in `lib`.
 
 ```yaml
 - uses: safe-research/actions/<action>@<ref>
@@ -16,6 +16,7 @@ Pin `<ref>` to a commit SHA (or a tag) rather than `main` for reproducible build
 | --- | --- |
 | [`ai-review`](#ai-review) | Reviews a PR with the `review-pr` skill in a read-only agent loop over an OpenAI-compatible chat completions API and posts the report as a PR review |
 | [`check-release-pr`](#check-release-pr) | Checks whether a cross-fork release PR meets every requirement to fast-forward its base branch to it |
+| [`fast-forward-branch`](#fast-forward-branch) | Fast-forwards a branch to the head commit of a PR, pushing with a deploy key |
 | [`install-cargo-llvm-cov`](#install-cargo-llvm-cov) | Installs a pinned, checksum-verified `cargo-llvm-cov` binary plus `llvm-tools-preview` |
 | [`install-just`](#install-just) | Installs a pinned, checksum-verified `just` binary |
 | [`install-lcov`](#install-lcov) | Builds and caches a pinned version of LCOV |
@@ -139,6 +140,28 @@ A pull request that isn't ready, or no matching one, is a successful run that lo
 | `head-sha` | Head commit of the ready pull request |
 
 Requires `checks: read`, `contents: read`, `pull-requests: read` and `statuses: read` permissions. It sets up Node.js 26, which stays on the `PATH` for later steps of the job.
+
+### `fast-forward-branch`
+
+Fast-forwards `branch` of the calling repository to `head-sha`, the head commit of the pull request `pr-number`, without a merge commit. It is meant to be used through the reusable release workflow that follows in this repository.
+
+**It doesn't check the pull request.** The caller must check it first with [`check-release-pr`](#check-release-pr) and pass the PR number and head commit that were found ready.
+
+It pushes over SSH with a deploy key and only trusts the host keys that GitHub publishes on its `meta` API endpoint. The deploy key must have write access and, if a ruleset blocks updates of `branch`, must be allowed to bypass it. Nothing is checked out, so no code of the pull request runs.
+
+- If the head of the pull request is no longer `head-sha`, or `branch` is already at it, the run succeeds without a push.
+- If `branch` has commits that `head-sha` doesn't, the run fails. Bring the release up to date first.
+- The push is never forced. If it is refused, e.g. because `branch` moved in the meantime, the run fails.
+
+| Input | Required | Default | Description |
+| --- | --- | --- | --- |
+| `deploy-key` | yes | | Private SSH deploy key of the repository |
+| `github-token` | no | `${{ github.token }}` | Token used to read GitHub's SSH host keys |
+| `branch` | no | `main` | Branch to fast-forward |
+| `pr-number` | yes | | Pull request whose head the branch is fast-forwarded to |
+| `head-sha` | yes | | Head commit of the pull request that was checked |
+
+It needs no permissions of `github-token`. It sets up Node.js 26, which stays on the `PATH` for later steps of the job.
 
 ### `install-cargo-llvm-cov`
 
