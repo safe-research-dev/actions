@@ -3,28 +3,12 @@
 // set if it may. Errors fail the run.
 import { appendFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
+import { env, log } from "../lib/runner.ts";
 import { createClient } from "./github.ts";
 import { approversOfHead, checkRequirements } from "./requirements.ts";
 import type { PullRequest, Review } from "./requirements.ts";
 
 const MERGEABLE_ATTEMPTS = 5;
-
-// Messages contain untrusted text, such as branch and check names, which must
-// not start a line or a `##[command]`, both of which the runner would obey.
-function log(message: string, command = "") {
-  const escaped = message
-    .replaceAll("%", "%25")
-    .replaceAll("\r", "%0D")
-    .replaceAll("\n", "%0A")
-    .replaceAll("##[", "## [");
-  console.log(command + escaped);
-}
-
-function env(name: string): string {
-  const value = process.env[name];
-  if (!value) throw new Error(`${name} is not set`);
-  return value;
-}
 
 async function main() {
   const expected = {
