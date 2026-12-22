@@ -1,0 +1,143 @@
+# Fast-forwards a branch of the calling repository to the head commit of its
+# release pull request, once that meets every requirement. How to set it up is
+# described in docs/release-sync.md.
+name: fast-forward-release
+
+on:
+  workflow_call:
+    inputs:
+      production-owner:
+        description: Jobs only run in repositories of this owner
+        type: string
+        default: safe-research
+      release-owner:
+        description: Owner of the repository that release pull requests come from
+        type: string
+        default: safe-research-dev
+      release-repo:
+        description: Repository (owner/name) of release pull requests, if its name differs from the calling one
+        type: string
+        default: ""
+      release-branch:
+        description: Head branch of the release pull request
+        type: string
+        default: main
+      base-branch:
+        description: Branch to fast-forward
+        type: string
+        default: main
+      pr-number:
+        description: Pull request to check, for manual runs
+        type: string
+        default: ""
+    secrets:
+      # Must have the name of the environment secret: the job that sets
+      # `environment` then gets the environment's value, not the caller's.
+      DEPLOY_KEY:
+        description: Private deploy key with write access
+        required: true
+
+permissions: {}
+
+jobs:
+  # Only a ready pull request reaches the second job, which has the deploy key.
+  check:
+    # These conditions only save runs, `check-release-pr` verifies the pull
+    # request itself. The head repository and branch of a review's run didn't
+    # match the pull request in practice, so only its success counts.
+    if: >-
+      github.repository_owner == inputs.production-owner
+      && (github.event_name != 'workflow_run'
+        || (github.event.workflow_run.event == 'pull_request'
+          && github.event.workflow_run.head_repository.owner.login == inputs.release-owner
+          && github.event.workflow_run.head_branch == inputs.release-branch)
+        || (github.event.workflow_run.event == 'pull_request_review'
+          && github.event.workflow_run.conclusion == 'success'))
+    runs-on: ubuntu-latest
+    permissions:
+      checks: read
+      contents: read
+      pull-requests: read
+      statuses: read
+    outputs:
+      release-repo: ${{ steps.repo.outputs.release-repo }}
+      ready: ${{ steps.check.outputs.ready }}
+      pr-number: ${{ steps.check.outputs.pr-number }}
+      head-sha: ${{ steps.check.outputs.head-sha }}
+    steps:
+      - name: Describe Triggering Run
+        if: github.event_name == 'workflow_run'
+        env:
+          WORKFLOW: ${{ github.event.workflow_run.name }}
+          EVENT: ${{ github.event.workflow_run.event }}
+          HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          echo "Workflow: $WORKFLOW ($EVENT)"
+          echo "Head: $HEAD_REPO $HEAD_BRANCH $HEAD_SHA"
+      # Not from `github.event.repository`, which schedules may not have.
+      - name: Determine Release Repository
+        id: repo
+        env:
+          RELEASE_REPO: ${{ inputs.release-repo }}
+          RELEASE_OWNER: ${{ inputs.release-owner }}
+        run: echo "release-repo=${RELEASE_REPO:-$RELEASE_OWNER/${GITHUB_REPOSITORY#*/}}" >>"$GITHUB_OUTPUT"
+      # The actions of this repository at the commit that the caller pinned,
+      # never code of the pull request.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .release-sync
+          persist-credentials: false
+      - name: Check Release Pull Request
+        id: check
+        uses: ./.release-sync/check-release-pr
+        with:
+          release-repo: ${{ steps.repo.outputs.release-repo }}
+          release-branch: ${{ inputs.release-branch }}
+          base-branch: ${{ inputs.base-branch }}
+          pr-number: ${{ inputs.pr-number }}
+          head-sha: ${{ github.event.workflow_run.head_sha }}
+
+  fast-forward:
+    needs: check
+    if: needs.check.outputs.ready == 'true'
+    runs-on: ubuntu-latest
+    # Holds the deploy key, and only allows runs from the default branch.
+    environment: fast-forward-release
+    concurrency:
+      group: fast-forward-release-${{ needs.check.outputs.head-sha }}
+      cancel-in-progress: false
+    permissions:
+      checks: read
+      contents: read
+      pull-requests: read
+      statuses: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .release-sync
+          persist-credentials: false
+      # This job can start well after `check`, so the pull request must still
+      # be ready, at the same commit.
+      - name: Check Release Pull Request Again
+        id: recheck
+        uses: ./.release-sync/check-release-pr
+        with:
+          release-repo: ${{ needs.check.outputs.release-repo }}
+          release-branch: ${{ inputs.release-branch }}
+          base-branch: ${{ inputs.base-branch }}
+          pr-number: ${{ needs.check.outputs.pr-number }}
+          head-sha: ${{ needs.check.outputs.head-sha }}
+      - name: Fast-Forward Branch
+        if: steps.recheck.outputs.ready == 'true'
+        uses: ./.release-sync/fast-forward-branch
+        with:
+          deploy-key: ${{ secrets.DEPLOY_KEY }}
+          branch: ${{ inputs.base-branch }}
+          pr-number: ${{ steps.recheck.outputs.pr-number }}
+          head-sha: ${{ steps.recheck.outputs.head-sha }}
