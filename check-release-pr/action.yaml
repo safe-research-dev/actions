@@ -1,0 +1,56 @@
+name: "Check Release Pull Request"
+description: "Checks whether a cross-fork release pull request meets every requirement to fast-forward its base branch to it"
+inputs:
+  github-token:
+    description: "Token used to read the pull request, its checks and the rules of the base branch"
+    required: false
+    default: ${{ github.token }}
+  release-repo:
+    description: "Repository (owner/name) that release pull requests come from"
+    required: true
+  release-branch:
+    description: "Head branch of the release pull request"
+    required: false
+    default: "main"
+  base-branch:
+    description: "Branch that the release pull request targets"
+    required: false
+    default: "main"
+  pr-number:
+    description: "The pull request to check. If omitted, the open release pull request is searched"
+    required: false
+    default: ""
+  head-sha:
+    description: "If set, only a pull request with this head commit is considered"
+    required: false
+    default: ""
+outputs:
+  ready:
+    description: "'true' if the pull request is ready, otherwise empty"
+    value: ${{ steps.check.outputs.ready }}
+  pr-number:
+    description: "Number of the ready pull request"
+    value: ${{ steps.check.outputs.pr-number }}
+  head-sha:
+    description: "Head commit of the ready pull request"
+    value: ${{ steps.check.outputs.head-sha }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up Node.js
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: 26
+        package-manager-cache: false
+    - name: Check Release Pull Request
+      id: check
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        RELEASE_REPO: ${{ inputs.release-repo }}
+        RELEASE_BRANCH: ${{ inputs.release-branch }}
+        BASE_BRANCH: ${{ inputs.base-branch }}
+        PR_NUMBER: ${{ inputs.pr-number }}
+        HEAD_SHA: ${{ inputs.head-sha }}
+      run: node "$GITHUB_ACTION_PATH/check.ts"

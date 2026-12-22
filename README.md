@@ -15,6 +15,7 @@ Pin `<ref>` to a commit SHA (or a tag) rather than `main` for reproducible build
 | Action | Description |
 | --- | --- |
 | [`ai-review`](#ai-review) | Reviews a PR with the `review-pr` skill in a read-only agent loop over an OpenAI-compatible chat completions API and posts the report as a PR review |
+| [`check-release-pr`](#check-release-pr) | Checks whether a cross-fork release PR meets every requirement to fast-forward its base branch to it |
 | [`install-cargo-llvm-cov`](#install-cargo-llvm-cov) | Installs a pinned, checksum-verified `cargo-llvm-cov` binary plus `llvm-tools-preview` |
 | [`install-just`](#install-just) | Installs a pinned, checksum-verified `just` binary |
 | [`install-lcov`](#install-lcov) | Builds and caches a pinned version of LCOV |
@@ -107,6 +108,37 @@ Unit tests use the built-in Node.js test runner (no dependencies required):
 ```sh
 node --test 'ai-review/test/*.test.js'
 ```
+
+### `check-release-pr`
+
+Decides whether a release pull request from another repository (e.g. of the development organization) may be fast-forwarded onto its base branch. It only reads. The action is meant to be used through the reusable release workflow that follows in this repository, which checks again and pushes the approved commit; it is not useful on its own.
+
+It takes the pull request from `pr-number`, or else searches the open one from `release-repo`'s `release-branch` into `base-branch`. The pull request is ready if all of these hold:
+
+- It is open, not a draft, without conflicts, and has the expected head repository, head branch, base branch and, if `head-sha` is given, head commit.
+- The rulesets of `base-branch` only have rules of types that the action checks, and no `required_reviewers`. Classic branch protection is not checked.
+- Every check run and commit status of the head commit passed, required or not, and every required check is present, from the required app.
+- GitHub's review decision is approved (or the rules require no review), and conversations are resolved if the rules require it.
+- No reviewer's latest review requests changes, and people with write access approved the head commit itself: as many as the rules require, and at least one.
+
+A pull request that isn't ready, or no matching one, is a successful run that logs the reason and sets no output. An unknown rule type or `required_reviewers` also logs a warning. API errors fail the run.
+
+| Input | Required | Default | Description |
+| --- | --- | --- | --- |
+| `github-token` | no | `${{ github.token }}` | Token used to read the pull request |
+| `release-repo` | yes | | Repository (`owner/name`) that release pull requests come from |
+| `release-branch` | no | `main` | Head branch of the release pull request |
+| `base-branch` | no | `main` | Branch that the release pull request targets |
+| `pr-number` | no | `""` | Pull request to check; searched if empty |
+| `head-sha` | no | `""` | Only consider a pull request with this head commit |
+
+| Output | Description |
+| --- | --- |
+| `ready` | `true` if the pull request is ready, otherwise empty |
+| `pr-number` | Number of the ready pull request |
+| `head-sha` | Head commit of the ready pull request |
+
+Requires `checks: read`, `contents: read`, `pull-requests: read` and `statuses: read` permissions. It sets up Node.js 26, which stays on the `PATH` for later steps of the job.
 
 ### `install-cargo-llvm-cov`
 
