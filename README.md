@@ -1,6 +1,6 @@
 # Safe Research Actions
 
-Reusable [composite GitHub Actions](https://docs.github.com/en/actions/sharing-automations/creating-actions/creating-a-composite-action) shared across Safe Research repositories.
+[Composite GitHub Actions](https://docs.github.com/en/actions/sharing-automations/creating-actions/creating-a-composite-action) and [reusable workflows](#reusable-workflows) shared across Safe Research repositories.
 
 Each action lives in its own top-level directory and is self-contained, so it can be referenced remotely or copied 1:1 into another repository (e.g. under `.github/actions/<name>`). The exceptions are `check-release-pr` and `fast-forward-branch`, which share code in `lib`.
 
@@ -9,6 +9,12 @@ Each action lives in its own top-level directory and is self-contained, so it ca
 ```
 
 Pin `<ref>` to a commit SHA (or a tag) rather than `main` for reproducible builds.
+
+## Reusable workflows
+
+### `fast-forward-release`
+
+Fast-forwards `main` of a production repository to the release pull request from its development repository, once that is approved and green. It pushes with a deploy key and adds no merge commit. See [Release sync](docs/release-sync.md) for the setup and the files to copy.
 
 ## Actions
 
@@ -112,7 +118,7 @@ node --test 'ai-review/test/*.test.js'
 
 ### `check-release-pr`
 
-Decides whether a release pull request from another repository (e.g. of the development organization) may be fast-forwarded onto its base branch. It only reads. The action is meant to be used through the reusable release workflow that follows in this repository, which checks again and pushes the approved commit; it is not useful on its own.
+Decides whether a release pull request from another repository (e.g. of the development organization) may be fast-forwarded onto its base branch. It only reads. The action is meant to be used through the reusable workflow [`fast-forward-release`](#fast-forward-release), which checks again and pushes the approved commit; it is not useful on its own.
 
 It takes the pull request from `pr-number`, or else searches the open one from `release-repo`'s `release-branch` into `base-branch`. The pull request is ready if all of these hold:
 
@@ -143,7 +149,7 @@ Requires `checks: read`, `contents: read`, `pull-requests: read` and `statuses: 
 
 ### `fast-forward-branch`
 
-Fast-forwards `branch` of the calling repository to `head-sha`, the head commit of the pull request `pr-number`, without a merge commit. It is meant to be used through the reusable release workflow that follows in this repository.
+Fast-forwards `branch` of the calling repository to `head-sha`, the head commit of the pull request `pr-number`, without a merge commit. It is meant to be used through the reusable workflow [`fast-forward-release`](#fast-forward-release).
 
 **It doesn't check the pull request.** The caller must check it first with [`check-release-pr`](#check-release-pr) and pass the PR number and head commit that were found ready.
 
