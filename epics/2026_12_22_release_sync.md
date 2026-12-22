@@ -51,12 +51,17 @@ PR from safe-research-dev:main ──► ci (pull_request) ───────
 
 The current check is about 200 lines of bash inside YAML, without tests, and it guards writes to production `main`. It moves into script files so that it can be tested outside of a workflow run.
 
-The scripts are written in **TypeScript, without a build step**. `actions/github-script` runs on Node.js 24, which loads `.ts` files directly by ignoring the types, and `node --test` runs `.ts` tests the same way. Node.js doesn't check the types, so CI runs `tsc --noEmit`. This has two consequences:
+The scripts are written in **TypeScript and run on Node.js 26, without a build step**. Node.js loads `.ts` files directly by ignoring the types, and `node --test` runs `.ts` tests the same way. Node.js doesn't check the types, so CI runs `tsc --noEmit`.
+
+GitHub's runner only offers Node.js 24 to actions, so `actions/github-script` can't use 26. Each action therefore installs Node.js 26 with `actions/setup-node` (pinned by SHA) and runs its script with `node`. This has these consequences:
+
+- There is no ready-made API client. `check.ts` uses a small one of our own, built on `fetch`: requests, pagination, GraphQL, and an error for every failed response.
+- Each job downloads Node.js if the runner doesn't have it cached.
 
 - Only TypeScript syntax that can be erased is allowed (no `enum`, for example). `erasableSyntaxOnly` in `tsconfig.json` enforces it.
 - The repo gets a `package.json` with development dependencies only (`typescript` and type packages). The actions themselves still run without installing anything.
 
-`ai-review` stays JavaScript. Converting it would be a separate change.
+`ai-review` stays JavaScript on `actions/github-script`, and so on Node.js 24. Changing it would be a separate change.
 
 The reusable workflow checks out `${{ job.workflow_repository }}` at `${{ job.workflow_sha }}` and runs the actions from there. The SHA the caller pins therefore covers the workflow and its actions, and the workflow never has to reference its own repo by a second SHA. This checkout only contains this repo's code. The release PR's code is never checked out or run.
 
@@ -72,6 +77,7 @@ The reusable workflow checks out `${{ job.workflow_repository }}` at `${{ job.wo
 ### Alternatives Considered
 
 - **Composite actions only, jobs in each repo:** the job split, environment, concurrency and recheck are security relevant and would be copied into every repo, where they can drift.
+- **`actions/github-script` on Node.js 24:** comes with an API client and needs no Node.js setup, but Node.js 24 has been in maintenance since October 2026 (supported until April 2028), and we couldn't choose the version ourselves.
 - **TypeScript compiled to a committed `dist/`:** the usual setup for TypeScript actions, but reviewers would have to trust generated code, and CI would have to check that it matches the source.
 - **JavaScript with JSDoc types:** needs no Node.js support for TypeScript, but the types are harder to read and easier to leave out.
 - **Keep the bash script inline in the reusable workflow:** the smallest change, but it stays untested, and the script is needed twice (check and recheck).
@@ -94,7 +100,8 @@ package.json, package-lock.json, tsconfig.json   # Phase 1, development only
 check-release-pr/
   action.yaml                # Phase 3
   requirements.ts            # Phase 2, pure decision logic
-  check.ts                   # Phase 3, API access
+  check.ts                   # Phase 3, finds and checks the PR
+  github.ts                  # Phase 3, small API client
   test/*.test.ts
 fast-forward-branch/
   action.yaml                # Phase 4
@@ -191,7 +198,7 @@ Inputs: `deploy-key`, `github-token`, `branch`, `pr-number`, `head-sha`. It fetc
 ### Tests
 
 - `requirements.ts`: one ready case, and one case per row of the table above that makes it not ready. Also stale approvals, approvals without write access, a dismissed approval, a required check from the wrong app, and an unknown rule type.
-- `check.ts`, with a fake API client: PR lookup by number, by SHA and by branch; no match; `mergeable` null and then true; more than one page of results.
+- `check.ts`, against a local fake HTTP server: PR lookup by number, by SHA and by branch; no match; `mergeable` null and then true; more than one page of results.
 - `fast-forward.ts`, against local bare repos: fast-forward, already up to date, diverged, and a PR that has moved on.
 
 ---
@@ -204,7 +211,7 @@ Each phase depends on the one before it in the stack. By content, Phase 4 is ind
 
 - **Depends on:** nothing. **Parallel:** no (stacked).
 - Only tests this repo's own code. It is not part of the shared release sync, and other repos don't use it. Phase 6 needs it as well: its completion triggers this repo's release workflow.
-- `ci.yml`, on `pull_request` and on `push` to `main`, runs the Node.js tests and `tsc --noEmit`. The test command also covers the `.ts` tests that later phases add.
+- `ci.yml`, on `pull_request` and on `push` to `main`, runs `tsc --noEmit`, and the Node.js tests on 24 (used by `ai-review`) and 26 (used by the new actions). The test command also covers the `.ts` tests that later phases add.
 - Files: `.github/workflows/ci.yml`, `package.json`, `package-lock.json`, `tsconfig.json`, `.gitignore`.
 
 ### Phase 2: Release requirements
@@ -217,8 +224,8 @@ Each phase depends on the one before it in the stack. By content, Phase 4 is ind
 ### Phase 3: `check-release-pr` action
 
 - **Depends on:** Phase 2. **Parallel:** no (stacked).
-- Turns the logic of Phase 2 into a usable action: `check.ts` finds the PR, fetches the data and sets the outputs. `action.yaml` runs it with `actions/github-script`. With tests and a README section.
-- Files: `check-release-pr/{action.yaml,check.ts}`, its test, `README.md`.
+- Turns the logic of Phase 2 into a usable action: `check.ts` finds the PR, fetches the data and sets the outputs. `action.yaml` installs Node.js 26 and runs it. With tests and a README section.
+- Files: `check-release-pr/{action.yaml,check.ts,github.ts}`, tests, `README.md`.
 
 ### Phase 4: `fast-forward-branch` action
 
