@@ -1,0 +1,15 @@
+# Triggers the `release` workflow after a review, see docs/release-sync.md.
+name: release-review
+on:
+  pull_request_review:
+    types: [submitted]
+permissions: {}
+jobs:
+  relay:
+    if: >-
+      github.repository_owner == 'safe-research'
+      && github.event.pull_request.head.repo.owner.login == 'safe-research-dev'
+      && github.event.pull_request.head.ref == 'main'
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Review submitted."
