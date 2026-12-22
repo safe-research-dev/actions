@@ -1,0 +1,15 @@
+{
+  "compilerOptions": {
+    "noEmit": true,
+    "strict": true,
+    "target": "esnext",
+    "module": "preserve",
+    "types": ["node"],
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true
+  },
+  // Listed so that tsc does not fail (TS18003) while there is no .ts file.
+  "files": ["node_modules/@types/node/index.d.ts"],
+  "include": ["**/*.ts"]
+}
