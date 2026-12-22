@@ -162,3 +162,13 @@ One of `content` or `content-file` must be non-empty. Requires `pull-requests: w
     content-file: coverage-report.md
     marker: "<!-- coverage-report -->"
 ```
+
+## Development
+
+Run the type check and all tests, as CI does (Node.js 24 or later; CI tests on 24 and 26):
+
+```sh
+npm ci
+npm run typecheck
+npm test
+```
