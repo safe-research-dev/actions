@@ -1,0 +1,28 @@
+# Releases this repository, see docs/release-sync.md. It uses the workflow of
+# its own `main`, not a pinned commit like other repositories.
+name: release
+on:
+  workflow_run:
+    workflows: [ci, release-review]
+    types: [completed]
+  schedule: # finds the open release pull request itself, in case an event was missed or a run failed
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+    inputs:
+      pr-number:
+        description: Number of the release pull request
+        required: true
+        type: string
+permissions: {}
+jobs:
+  fast-forward:
+    permissions:
+      checks: read
+      contents: read
+      pull-requests: read
+      statuses: read
+    uses: ./.github/workflows/fast-forward-release.yml
+    with:
+      pr-number: ${{ inputs.pr-number }}
+    secrets:
+      DEPLOY_KEY: ${{ secrets.DEPLOY_KEY }}
