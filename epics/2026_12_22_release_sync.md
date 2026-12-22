@@ -203,6 +203,7 @@ Each phase depends on the one before it in the stack. By content, Phase 4 is ind
 ### Phase 1: CI workflow
 
 - **Depends on:** nothing. **Parallel:** no (stacked).
+- Only tests this repo's own code. It is not part of the shared release sync, and other repos don't use it. Phase 6 needs it as well: its completion triggers this repo's release workflow.
 - `ci.yml`, on `pull_request` and on `push` to `main`, runs the Node.js tests and `tsc --noEmit`. The test command also covers the `.ts` tests that later phases add.
 - Files: `.github/workflows/ci.yml`, `package.json`, `package-lock.json`, `tsconfig.json`, `.gitignore`.
 
